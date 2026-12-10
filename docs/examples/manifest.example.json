@@ -1,0 +1,375 @@
+{
+  "format": "hybrid-fraud-intelligence/model-artifact",
+  "format_version": 1,
+  "version": "v1",
+  "created_at": "2026-12-10T20:31:38+00:00",
+  "git": {
+    "commit": "1bba5c9367c1974b997bfdb9aab9750eabc49579",
+    "branch": "feat/model-artifacts",
+    "dirty": false
+  },
+  "packages": {
+    "python": "3.10.22",
+    "hybrid-fraud-intelligence": "0.1.0",
+    "torch": "2.14.1+cpu",
+    "torch_geometric": "2.8.1",
+    "onnx": "1.23.2",
+    "onnxruntime": "1.23.2",
+    "numpy": "2.2.6",
+    "pandas": "2.3.3",
+    "scikit-learn": "1.7.2"
+  },
+  "platform": "Linux-6.12.115+-x86_64-with-glibc2.41",
+  "python_executable_version": "3.10.22",
+  "parent_version": null,
+  "notes": "IEEE-CIS first 50k rows, CPU",
+  "contents": {
+    "checkpoint": "model/checkpoint.pt",
+    "model_config": "model/model_config.json",
+    "optimizer": null,
+    "preprocessing": [
+      "preprocessing/featurizer.json",
+      "preprocessing/graph_config.json",
+      "preprocessing/entity_vocab.json",
+      "preprocessing/entity_features.npz",
+      "preprocessing/source/ieee_cis.py"
+    ],
+    "serving_config": "serving/serving_config.json",
+    "torchscript": "serving/model.torchscript.pt",
+    "onnx": "serving/model.onnx"
+  },
+  "model": {
+    "class": "hybrid_fraud.models.relational_temporal.RelationalTemporalFusionModel",
+    "config": {
+      "node_in_channels": {
+        "transaction": 280,
+        "card": 2,
+        "device": 2,
+        "email": 2,
+        "address": 2,
+        "product": 2
+      },
+      "edge_types": [
+        [
+          "transaction",
+          "uses_card",
+          "card"
+        ],
+        [
+          "card",
+          "rev_uses_card",
+          "transaction"
+        ],
+        [
+          "transaction",
+          "uses_device",
+          "device"
+        ],
+        [
+          "device",
+          "rev_uses_device",
+          "transaction"
+        ],
+        [
+          "transaction",
+          "p_email",
+          "email"
+        ],
+        [
+          "email",
+          "rev_p_email",
+          "transaction"
+        ],
+        [
+          "transaction",
+          "r_email",
+          "email"
+        ],
+        [
+          "email",
+          "rev_r_email",
+          "transaction"
+        ],
+        [
+          "transaction",
+          "at_address",
+          "address"
+        ],
+        [
+          "address",
+          "rev_at_address",
+          "transaction"
+        ],
+        [
+          "transaction",
+          "is_product",
+          "product"
+        ],
+        [
+          "product",
+          "rev_is_product",
+          "transaction"
+        ]
+      ],
+      "event_in_dim": 288,
+      "target_node_type": "transaction",
+      "hidden_channels": 32,
+      "num_relational_layers": 2,
+      "num_temporal_layers": 2,
+      "dropout": 0.1,
+      "num_classes": 2,
+      "use_dynamic_attention": true,
+      "fusion_init_weights": [
+        0.4,
+        0.35,
+        0.25
+      ],
+      "init_lambda": 1.0
+    },
+    "model_class": "RelationalTemporalFusionModel",
+    "num_tensors": 151,
+    "num_parameters": 90014,
+    "branches": {
+      "relational": {
+        "prefix": "relational.",
+        "num_tensors": 110,
+        "num_elements": 61216
+      },
+      "temporal": {
+        "prefix": "temporal.",
+        "num_tensors": 26,
+        "num_elements": 13926
+      },
+      "fusion": {
+        "prefix": "fusion.",
+        "num_tensors": 7,
+        "num_elements": 4262
+      },
+      "static_encoder": {
+        "prefix": "static_encoder.",
+        "num_tensors": 4,
+        "num_elements": 10048
+      },
+      "risk_head": {
+        "prefix": "risk_head.",
+        "num_tensors": 4,
+        "num_elements": 562
+      }
+    },
+    "optimizer_saved": false
+  },
+  "preprocessing": {
+    "featurizer_features": 280,
+    "entity_vocab_sizes": {
+      "card": 31249,
+      "device": 585,
+      "email": 60,
+      "address": 267,
+      "product": 5
+    },
+    "card_key": "card1_addr1_d1",
+    "time_scale": 1102936.0,
+    "train_end": 857503.0,
+    "val_end": 1027880.0
+  },
+  "training": {
+    "data": "IEEE-CIS /workspace/data-ieee (nrows=50000)",
+    "rows": 50000,
+    "fraud_rate": 0.02714,
+    "train/val/test": [
+      35000,
+      7500,
+      7500
+    ],
+    "args": {
+      "data_dir": "/workspace/data-ieee",
+      "fake_data": null,
+      "nrows": 50000,
+      "card_key": "card1_addr1_d1",
+      "val_frac": 0.15,
+      "test_frac": 0.15,
+      "hidden": 32,
+      "relational_layers": 2,
+      "temporal_layers": 2,
+      "dropout": 0.1,
+      "epochs": 40,
+      "lr": 0.005,
+      "patience": 10,
+      "seed": 42,
+      "init_checkpoint": null,
+      "save_optimizer": false,
+      "artifacts_root": "/workspace/hfi-save/real-artifacts",
+      "no_torchscript": false,
+      "no_onnx": false,
+      "opset": 18,
+      "atol": 0.0001,
+      "rtol": 0.0001,
+      "parity_rows": 512,
+      "no_latest": false,
+      "notes": "IEEE-CIS first 50k rows, CPU"
+    }
+  },
+  "metrics": {
+    "val": {
+      "auc": 0.8810328359489954,
+      "pr_auc": 0.29396235185188113
+    },
+    "test": {
+      "auc": 0.8509435379083334,
+      "pr_auc": 0.16488275298640437
+    },
+    "best_epoch": 34,
+    "epochs_run": 40,
+    "train_seconds": 23.6,
+    "selection": "best validation PR-AUC"
+  },
+  "exports": {
+    "torchscript": {
+      "file": "serving/model.torchscript.pt",
+      "method": "torch.jit.script(ServingModel)",
+      "status": "ok",
+      "parity_passed": true
+    },
+    "onnx": {
+      "file": "serving/model.onnx",
+      "status": "ok",
+      "exporter": "torch.onnx.export(dynamo=False)",
+      "opset": 18,
+      "input_names": [
+        "x__transaction",
+        "x__card",
+        "x__device",
+        "x__email",
+        "x__address",
+        "x__product",
+        "edge_index__transaction__uses_card__card",
+        "edge_index__card__rev_uses_card__transaction",
+        "edge_index__transaction__uses_device__device",
+        "edge_index__device__rev_uses_device__transaction",
+        "edge_index__transaction__p_email__email",
+        "edge_index__email__rev_p_email__transaction",
+        "edge_index__transaction__r_email__email",
+        "edge_index__email__rev_r_email__transaction",
+        "edge_index__transaction__at_address__address",
+        "edge_index__address__rev_at_address__transaction",
+        "edge_index__transaction__is_product__product",
+        "edge_index__product__rev_is_product__transaction",
+        "edge_time__transaction__uses_card__card",
+        "edge_time__card__rev_uses_card__transaction",
+        "edge_time__transaction__uses_device__device",
+        "edge_time__device__rev_uses_device__transaction",
+        "edge_time__transaction__p_email__email",
+        "edge_time__email__rev_p_email__transaction",
+        "edge_time__transaction__r_email__email",
+        "edge_time__email__rev_r_email__transaction",
+        "edge_time__transaction__at_address__address",
+        "edge_time__address__rev_at_address__transaction",
+        "edge_time__transaction__is_product__product",
+        "edge_time__product__rev_is_product__transaction",
+        "event_x",
+        "event_edge_index",
+        "event_edge_time",
+        "target_index",
+        "query_time"
+      ],
+      "output_names": [
+        "fraud_probability",
+        "logits",
+        "fusion_weights"
+      ],
+      "onnx_checker": true,
+      "parity_passed": true
+    }
+  },
+  "parity": {
+    "reference": "eager PyTorch RelationalTemporalFusionModel (PyG HeteroConv / RBGNNPlus)",
+    "sample": {
+      "scored_transactions": 519,
+      "graph_nodes": 3054,
+      "graph_edges": 13592,
+      "event_edges": 6796
+    },
+    "serving_wrapper": {
+      "max_abs_diff": {
+        "fraud_probability": 0.0,
+        "logits": 0.0,
+        "fusion_weights": 0.0
+      },
+      "atol": 0.0001,
+      "rtol": 0.0001,
+      "passed": true
+    },
+    "torchscript": {
+      "max_abs_diff": {
+        "fraud_probability": 0.0,
+        "logits": 0.0,
+        "fusion_weights": 0.0
+      },
+      "atol": 0.0001,
+      "rtol": 0.0001,
+      "passed": true
+    },
+    "onnx": {
+      "max_abs_diff": {
+        "fraud_probability": 1.1920928955078125e-07,
+        "logits": 7.152557373046875e-07,
+        "fusion_weights": 5.960464477539063e-08
+      },
+      "atol": 0.0001,
+      "rtol": 0.0001,
+      "passed": true
+    }
+  },
+  "files": [
+    {
+      "path": "model/checkpoint.pt",
+      "sha256": "a9c0b5f869a5d36e42029af50b9a720e62fe554497218056ce1f50e40a245bf8",
+      "bytes": 440360
+    },
+    {
+      "path": "model/model_config.json",
+      "sha256": "921345aae3122735857a20992c9b263927d263951daaa7d7085bbbe39198d76b",
+      "bytes": 1292
+    },
+    {
+      "path": "preprocessing/entity_features.npz",
+      "sha256": "6fc123d473141e2c953b73f1c52307b5dbaa8c031e017c0e7dfdcb8318d5a755",
+      "bytes": 258568
+    },
+    {
+      "path": "preprocessing/entity_vocab.json",
+      "sha256": "f211de5c716c1e56c530b07480571213f38fe26d56754fb121d966f85098e715",
+      "bytes": 510030
+    },
+    {
+      "path": "preprocessing/featurizer.json",
+      "sha256": "64d086558e5dea255d01fa2bdedf5c8ea9f180ed896f27d18ba27e0d9990eb6d",
+      "bytes": 13617
+    },
+    {
+      "path": "preprocessing/graph_config.json",
+      "sha256": "17395ee90cbaa570934dfbc325ab28eb58f89b9fa8990a0358937e20cdad21d8",
+      "bytes": 2352
+    },
+    {
+      "path": "preprocessing/source/ieee_cis.py",
+      "sha256": "6af904f8ffce4704af9f7fbd01a64b54aa0f0a1956a09f2fcd0ec5220a3f575a",
+      "bytes": 25922
+    },
+    {
+      "path": "serving/model.onnx",
+      "sha256": "68a703220833a56dc8c957090ae327f6aafaa997eeed12aa4a4f429f146615a5",
+      "bytes": 492904
+    },
+    {
+      "path": "serving/model.torchscript.pt",
+      "sha256": "935cc18267859e8cf4289119da18a6976cf820b727422ae0728cad50cc32e233",
+      "bytes": 442661
+    },
+    {
+      "path": "serving/serving_config.json",
+      "sha256": "6f47f00f1631dc668f42a05d579dca767c87629b33779e010aed4894eff28d07",
+      "bytes": 2723
+    }
+  ]
+}

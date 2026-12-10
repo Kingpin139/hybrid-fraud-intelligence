@@ -2,7 +2,7 @@
 
 `scripts/save_model.py` writes versioned artifacts here (`artifacts/v1`, `artifacts/v2`, ...).
 They are git-ignored because they contain model binaries; only this README is tracked. An example
-manifest from a real (fake-data) run is in
+manifest from a real run (first 50,000 IEEE-CIS transactions, CPU) is in
 [`docs/examples/manifest.example.json`](../docs/examples/manifest.example.json).
 
 ```
