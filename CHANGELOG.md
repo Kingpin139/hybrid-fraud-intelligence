@@ -7,6 +7,23 @@ adheres to [Semantic Versioning](https://semver.org/).
 ## [Unreleased]
 
 ### Added
+- Model saving / serving pipeline (`hybrid_fraud.serving`, `scripts/save_model.py`,
+  `scripts/load_model.py`):
+  - `RelationalTemporalFusionModel`: the RB-GNN relational branch, the RBGNN+ temporal branch, a
+    static encoder and `AttentionFusion` on the IEEE-CIS graph, rebuildable from a JSON config.
+  - Checkpoints with the full `state_dict` and per-branch state dicts (relational / temporal / fusion /
+    static encoder / risk head), an optional optimizer state, and `torch.load(weights_only=True)`.
+  - Serialised preprocessing (featurizer, graph config, entity vocabularies and features as JSON /
+    npz). `IEEECISPreprocessor.build` rebuilds inputs for new raw transactions exactly like
+    `build_ieee_cis_graph`.
+  - TorchScript and ONNX (opset 18, dynamic axes) exports of a pure-tensor serving wrapper, with an
+    eager-vs-export parity check recorded in the manifest.
+  - Versioned `artifacts/vN` directories that are never overwritten, a `manifest.json` with sha256
+    for every file plus versions, git commit, config, metrics and parity, a plain-text `latest`
+    pointer, and rollback (`--rollback vN` / `set_latest`). Loading verifies every hash.
+  - `serving` extra (onnx, onnxruntime). CI also runs a fake-data save / verify.
+- `TransactionFeaturizer.to_dict` / `from_dict`, `AttentionFusion.fuse` (tensor-only fusion), and
+  `hybrid_fraud.data.fake_ieee_cis.write_fake_ieee_cis`, which moved from `tests/conftest.py`.
 - `hybrid_fraud.data.ieee_cis`: loader for the Kaggle IEEE-CIS Fraud Detection data
   (`train_transaction.csv` + `train_identity.csv`). It downcasts dtypes, makes V1–V339 opt-in, supports
   `nrows` / `sample_frac` / `usecols`, and accepts `id-XX` headers from the test files.

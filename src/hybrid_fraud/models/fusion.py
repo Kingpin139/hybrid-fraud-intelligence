@@ -64,6 +64,34 @@ class AttentionFusion(nn.Module):
 
         self.out = nn.Linear(embed_dim, embed_dim)
 
+    def fuse(
+        self,
+        G: torch.Tensor,
+        T: torch.Tensor,
+        S: torch.Tensor,
+    ) -> Tuple[torch.Tensor, torch.Tensor]:
+        """
+        Tensor-only fusion: returns ``(H [batch, embed_dim], coefficients [batch, 3])``.
+
+        Row ``i`` of the coefficients is ``(alpha_i, beta_i, gamma_i)`` (they sum to 1). Unlike
+        :meth:`forward` this never calls ``.item()``, so it is safe for export / serving.
+        """
+        if not (G.shape == T.shape == S.shape) or G.dim() != 2 or G.shape[-1] != self.embed_dim:
+            raise ValueError(
+                "G, T and S must all have shape [batch, embed_dim="
+                f"{self.embed_dim}], got {tuple(G.shape)}, {tuple(T.shape)}, {tuple(S.shape)}."
+            )
+
+        if self.use_dynamic_attention:
+            logits = self.base_logits + self.attention(torch.cat([G, T, S], dim=-1))  # [B, 3]
+            w = F.softmax(logits, dim=-1)
+        else:
+            w = F.softmax(self.base_logits, dim=-1).unsqueeze(0).expand(G.shape[0], -1)  # [B, 3]
+
+        alpha, beta, gamma = w[:, 0:1], w[:, 1:2], w[:, 2:3]
+        H = self.out(alpha * G + beta * T + gamma * S)
+        return H, w
+
     def forward(
         self,
         G: torch.Tensor,
@@ -83,21 +111,7 @@ class AttentionFusion(nn.Module):
             weights: Batch-mean coefficients ``{"alpha", "beta", "gamma"}`` (floats, for
                 logging / inspection; they sum to 1).
         """
-        if not (G.shape == T.shape == S.shape) or G.dim() != 2 or G.shape[-1] != self.embed_dim:
-            raise ValueError(
-                "G, T and S must all have shape [batch, embed_dim="
-                f"{self.embed_dim}], got {tuple(G.shape)}, {tuple(T.shape)}, {tuple(S.shape)}."
-            )
-
-        if self.use_dynamic_attention:
-            logits = self.base_logits + self.attention(torch.cat([G, T, S], dim=-1))  # [B, 3]
-            w = F.softmax(logits, dim=-1)
-        else:
-            w = F.softmax(self.base_logits, dim=-1).unsqueeze(0).expand(G.shape[0], -1)  # [B, 3]
-
-        alpha, beta, gamma = w[:, 0:1], w[:, 1:2], w[:, 2:3]
-        H = self.out(alpha * G + beta * T + gamma * S)
-
+        H, w = self.fuse(G, T, S)
         mean_w = w.detach().mean(dim=0)
         weights = {
             "alpha": mean_w[0].item(),

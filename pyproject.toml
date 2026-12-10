@@ -46,6 +46,10 @@ dev = [
 lightgbm = [
     "lightgbm>=4.0",  # tree baseline in examples/train_ieee_cis.py
 ]
+serving = [
+    "onnx>=1.15",          # ONNX export of the serving wrapper (scripts/save_model.py)
+    "onnxruntime>=1.17",   # ONNX inference + export parity check (scripts/load_model.py)
+]
 jupyter = [
     "jupyter>=1.0.0",
     "matplotlib>=3.8.0",

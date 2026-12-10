@@ -42,11 +42,16 @@ jobs:
           cache-dependency-path: pyproject.toml
       - name: Install CPU-only PyTorch
         run: pip install torch --index-url https://download.pytorch.org/whl/cpu
-      - name: Install package and dev dependencies
-        run: pip install -e ".[dev]"
+      - name: Install package, dev and serving (onnx / onnxruntime) dependencies
+        run: pip install -e ".[dev,serving]"
       - name: Run tests
         run: pytest
       - name: Run example
         run: python examples/inference_demo.py
       - name: Run RBGNN+ demo (synthetic data)
         run: python examples/rbgnn_plus_demo.py
+      - name: Save / load model artifact (FAKE IEEE-CIS-schema data)
+        run: |
+          python scripts/save_model.py --fake-data 400 --epochs 3 --artifacts-root /tmp/artifacts
+          python scripts/load_model.py --artifacts /tmp/artifacts --verify-only
+          python scripts/load_model.py --artifacts /tmp/artifacts --list

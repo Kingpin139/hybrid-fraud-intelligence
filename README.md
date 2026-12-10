@@ -235,6 +235,66 @@ curl -X POST http://localhost:8000/score \
 Endpoints: `GET /health`, `POST /score`, `POST /batch_score` (max 1000 per call). Interactive docs at
 `/docs`. Responses carry `"mode": "placeholder"` until the trained model is wired in.
 
+### Saving, loading and serving models
+
+`RelationalTemporalFusionModel` (`hybrid_fraud.models`) puts the three pieces together for the
+IEEE-CIS graph: the RB-GNN relational branch (**G**), the RBGNN+ temporal branch (**T**), a static
+encoder (**S**) and attention fusion. `scripts/save_model.py` trains it (or loads a checkpoint) and
+writes one **versioned artifact** with everything needed to rebuild inputs and serve it:
+
+```bash
+pip install -e ".[dev,serving]"     # serving extra = onnx + onnxruntime
+
+# Real data (nothing is hard-coded; metrics are written to the manifest as measured)
+python scripts/save_model.py --data-dir data/ieee-fraud-detection --nrows 100000 --epochs 50
+
+# No download: FAKE data in the IEEE-CIS schema (smoke test only, metrics are meaningless)
+python scripts/save_model.py --fake-data 600 --epochs 5
+```
+
+Each run creates the next `artifacts/vN/` (existing versions are never overwritten) and moves the
+`artifacts/latest` pointer, a plain-text file:
+
+| Path | Content |
+|------|---------|
+| `model/checkpoint.pt` | full `state_dict`, per-branch state dicts (`relational`, `temporal`, `fusion`, `static_encoder`, `risk_head`) and the model config; `--save-optimizer` adds `optimizer.pt` |
+| `preprocessing/` | fitted featurizer (medians, means, stds, one-hot vocabularies), graph config (card key, relations, node / edge types, event-view layout, time cutoffs, Δt scale), entity vocabularies and entity node features, all as JSON / `.npz` (no pickle) |
+| `serving/` | `model.torchscript.pt` and `model.onnx` (opset 18, dynamic axes) of a pure-tensor serving wrapper, plus `serving_config.json` |
+| `manifest.json` | sha256 + size of every file, `created_at`, git commit, package versions, model config, metrics and eager-vs-TorchScript-vs-ONNX parity |
+
+Score new raw transactions (CSV / JSON / JSONL with raw IEEE-CIS columns; labels not needed). Loading
+verifies every hash in the manifest first:
+
+```bash
+python scripts/load_model.py --input new.csv --backend onnx              # latest version
+python scripts/load_model.py --version v1 --input new.csv --history recent.csv --backend torchscript
+python scripts/load_model.py --list                                      # versions, * = latest
+python scripts/load_model.py --rollback v1                               # latest -> v1
+```
+
+```python
+from hybrid_fraud.serving import FraudPipeline
+
+pipe = FraudPipeline.load("artifacts", version="latest", backend="eager")   # or torchscript / onnx
+scores = pipe.predict(new_transactions_df, history=recent_transactions_df)
+```
+
+`--history` passes earlier transactions as graph context (they are not scored), so new transactions
+see the same card / device / e-mail neighbourhoods the model was trained on. Without it a batch is
+scored on its own subgraph. Entities never seen in training get degree-0 features, exactly as in
+`build_ieee_cis_graph`.
+
+Limitations:
+- The exports reimplement the PyG layers (`HeteroConv` + `SAGEConv` mean aggregation, the RBGNN+
+  layers and fusion) as plain tensor ops on the **same weights**. PyG's `HeteroData` / dict API
+  doesn't script or export cleanly. Parity against the eager PyG model is checked on every save and
+  recorded in the manifest. A backend that fails to export or fails parity is marked in the manifest,
+  and `FraudPipeline` refuses to serve it.
+- Eval-mode only: dropout is off, and the optional RBGNN+ node memory isn't supported in artifacts.
+- The ONNX / TorchScript *model* needs only onnxruntime / torch. The preprocessing still imports
+  `hybrid_fraud.data`, so torch and torch-geometric must be installed on the serving host.
+- Full-batch: a scoring call builds one graph from `history + new` rows.
+
 ### Docker (API + Neo4j)
 
 ```bash
@@ -259,14 +319,18 @@ settings. Set `HFI_CONFIG` to use another file; `NEO4J_URI`, `NEO4J_USER`, `NEO4
 ```
 hybrid-fraud-intelligence/
 ├── src/hybrid_fraud/
-│   ├── models/          # RBGNN, RBGNNPlus, TGNN, AttentionFusion, HybridFraudModel
-│   ├── data/            # IEEE-CIS loader + graph builder, synthetic toy data
+│   ├── models/          # RBGNN, RBGNNPlus, TGNN, AttentionFusion, HybridFraudModel,
+│   │                    # RelationalTemporalFusionModel
+│   ├── data/            # IEEE-CIS loader + graph builder, synthetic / fake toy data
+│   ├── serving/         # Versioned artifacts: checkpoints, preprocessing, TorchScript / ONNX
 │   ├── scoring/         # Risk engine (score -> decision)
 │   ├── api/             # FastAPI service
 │   └── config.py        # YAML + environment configuration
 ├── config/              # config.yaml
 ├── neo4j/               # Cypher schema and sample query
 ├── examples/            # Inference demo, RBGNN+ synthetic demo, IEEE-CIS training script
+├── scripts/             # save_model.py / load_model.py (model artifacts)
+├── artifacts/           # Saved model versions (git-ignored, see artifacts/README.md)
 ├── tests/               # pytest suite
 ├── docs/                # Architecture notes
 ├── .github/             # CI workflow, issue and PR templates

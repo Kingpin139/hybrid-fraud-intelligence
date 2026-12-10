@@ -47,6 +47,9 @@ htmlcov/
 
 # Data & models
 /data/
+# Model artifacts (scripts/save_model.py) are large binaries: keep only the docs.
+/artifacts/*
+!/artifacts/README.md
 *.zip
 *.pt
 *.pth

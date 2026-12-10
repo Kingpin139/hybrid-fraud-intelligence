@@ -1,4 +1,5 @@
 # Installs the package plus development tools (single source of truth: pyproject.toml).
 # For a CPU-only PyTorch build, install torch first:
 #   pip install torch --index-url https://download.pytorch.org/whl/cpu
--e .[dev]
+# The serving extra adds onnx + onnxruntime for the ONNX export / parity checks.
+-e .[dev,serving]

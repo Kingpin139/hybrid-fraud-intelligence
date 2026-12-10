@@ -318,6 +318,43 @@ class TransactionFeaturizer:
         self.fitted_ = True
         return self
 
+    def to_dict(self) -> Dict[str, object]:
+        """JSON-safe state (floats round-trip exactly through ``json``); see :meth:`from_dict`."""
+        if not self.fitted_:
+            raise RuntimeError("TransactionFeaturizer must be fit before it can be serialised.")
+        return {
+            "format_version": 1,
+            "max_categories": self.max_categories,
+            "clip": self.clip,
+            "numeric_cols": list(self.numeric_cols_),
+            "categorical_cols": list(self.categorical_cols_),
+            "medians": dict(self.medians_),
+            "means": dict(self.means_),
+            "stds": dict(self.stds_),
+            "missing_cols": list(self.missing_cols_),
+            "vocab": {c: list(v) for c, v in self.vocab_.items()},
+            "feature_names": list(self.feature_names_),
+        }
+
+    @classmethod
+    def from_dict(cls, state: Dict[str, object]) -> TransactionFeaturizer:
+        """Rebuild a fitted featurizer from :meth:`to_dict` output (no refitting)."""
+        if int(state.get("format_version", 0)) != 1:  # type: ignore[arg-type]
+            raise ValueError(f"Unsupported featurizer format: {state.get('format_version')!r}")
+        return cls(
+            max_categories=int(state["max_categories"]),  # type: ignore[arg-type]
+            clip=float(state["clip"]),  # type: ignore[arg-type]
+            numeric_cols_=list(state["numeric_cols"]),  # type: ignore[arg-type]
+            categorical_cols_=list(state["categorical_cols"]),  # type: ignore[arg-type]
+            medians_={k: float(v) for k, v in state["medians"].items()},  # type: ignore[union-attr]
+            means_={k: float(v) for k, v in state["means"].items()},  # type: ignore[union-attr]
+            stds_={k: float(v) for k, v in state["stds"].items()},  # type: ignore[union-attr]
+            missing_cols_=list(state["missing_cols"]),  # type: ignore[arg-type]
+            vocab_={k: [str(x) for x in v] for k, v in state["vocab"].items()},  # type: ignore[union-attr]
+            feature_names_=list(state["feature_names"]),  # type: ignore[arg-type]
+            fitted_=True,
+        )
+
     def transform(self, df: pd.DataFrame) -> np.ndarray:
         if not self.fitted_:
             raise RuntimeError("TransactionFeaturizer must be fit before transform.")
