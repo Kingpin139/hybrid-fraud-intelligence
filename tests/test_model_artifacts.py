@@ -462,3 +462,43 @@ def test_save_and_load_scripts_end_to_end(tmp_path, capsys):
     load_model.main(["--artifacts", str(root), "--version", "v2", "--verify-only"])
     text = capsys.readouterr().out
     assert "* v1" in text and "OK:" in text
+
+
+# ------------------------------------------------------------------ hub downloads (Hugging Face)
+
+
+def test_verify_allows_hub_metadata_but_still_detects_tampering(saved, tmp_path):
+    """A Hugging Face download adds README.md, .gitattributes and .cache/, and the folder is not
+    named vN; verification must pass, while modified or other unlisted files still fail."""
+    _, out = saved
+    hub = tmp_path / "rb-gnn-plus-fraud-detection"
+    shutil.copytree(out, hub)
+    (hub / "README.md").write_text("# model card\n")
+    (hub / ".gitattributes").write_text("*.pt filter=lfs diff=lfs merge=lfs -text\n")
+    cache = hub / ".cache" / "huggingface" / "download"
+    cache.mkdir(parents=True)
+    (cache / "manifest.json.metadata").write_text("x")
+    manifest = verify_artifact(hub)
+    assert manifest["version"] == out.name
+    FraudPipeline.load(hub, backend="eager")
+
+    (hub / "notes.txt").write_text("still unlisted")
+    with pytest.raises(ArtifactIntegrityError, match="unlisted: notes.txt"):
+        verify_artifact(hub)
+    (hub / "notes.txt").unlink()
+    (hub / "serving" / "README.md").write_text("only the top-level model card is allowed")
+    with pytest.raises(ArtifactIntegrityError, match="unlisted: serving/README.md"):
+        verify_artifact(hub)
+    (hub / "serving" / "README.md").unlink()
+    feat = hub / "preprocessing" / "featurizer.json"
+    feat.write_text(feat.read_text().replace('"clip": 10.0', '"clip": 11.0'))
+    with pytest.raises(ArtifactIntegrityError, match="modified: preprocessing/featurizer.json"):
+        verify_artifact(hub)
+
+
+def test_verify_still_checks_version_directory_names(saved, tmp_path):
+    _, out = saved
+    wrong = tmp_path / ("v98" if out.name != "v98" else "v99")
+    shutil.copytree(out, wrong)
+    with pytest.raises(ArtifactIntegrityError, match="Manifest says version"):
+        verify_artifact(wrong)

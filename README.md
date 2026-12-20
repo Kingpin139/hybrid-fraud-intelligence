@@ -23,10 +23,12 @@ H = αG + βT + γS
 | **α, β, γ** | Fusion coefficients (non-negative, sum to 1) | `AttentionFusion` – softmax over learnable logits (+ optional per-sample attention) |
 
 > **Project status: alpha (v0.1.0).** The model code, config, Neo4j schema, Docker setup and tests are in
-> place, plus an IEEE-CIS loader and a time-split training script. **No benchmark has been run in this
-> repository yet; Neo4j subgraph extraction, mini-batch training and LLM explanations are not implemented**
-> (see the [roadmap](#roadmap)). The `/score` API endpoint currently returns a
-> clearly-labelled *placeholder* heuristic (`"mode": "placeholder"`), not model output.
+> place, plus an IEEE-CIS loader, a time-split training script and versioned model artifacts. Measured
+> IEEE-CIS results are in [Results](#results-measured-on-ieee-cis) (v2 test ROC-AUC 0.8575 /
+> PR-AUC 0.3644). Neo4j subgraph extraction, mini-batch training and LLM explanations are not implemented
+> (see the [roadmap](#roadmap)). With `HYBRID_FRAUD_ARTIFACT_DIR` set, `/score` and `/batch_score`
+> return the saved v2 ONNX model's fraud probability (`"mode": "model"`); without it they return a
+> clearly-labelled *placeholder* heuristic (`"mode": "placeholder"`).
 
 ## Architecture
 
@@ -233,7 +235,37 @@ curl -X POST http://localhost:8000/score \
 ```
 
 Endpoints: `GET /health`, `POST /score`, `POST /batch_score` (max 1000 per call). Interactive docs at
-`/docs`. Responses carry `"mode": "placeholder"` until the trained model is wired in.
+`/docs`. Without a configured artifact, responses carry `"mode": "placeholder"`.
+
+**Model mode (v2 ONNX).** Point `HYBRID_FRAUD_ARTIFACT_DIR` at a saved artifact version directory
+(e.g. `artifacts/v2`, or a Hugging Face download of the model) or at an artifacts root; in the latter
+case `HYBRID_FRAUD_ARTIFACT_VERSION` (default `latest`) picks the version. The service verifies the
+manifest hashes and loads `serving/model.onnx` plus `preprocessing/` once at startup:
+
+```bash
+HYBRID_FRAUD_ARTIFACT_DIR=/path/to/artifacts/v2 uvicorn hybrid_fraud.api.main:app
+```
+
+The model expects raw IEEE-CIS columns, passed in `features`. `TransactionDT` (seconds) and `card1`
+are required; every other IEEE-CIS column is optional and missing values are imputed by the saved
+featurizer exactly as at training time. `amount` is used as `TransactionAmt` unless `features`
+contains it. `/score` scores the transaction on its own; `/batch_score` scores the transactions of one
+call together as one subgraph and also accepts `{"transactions": [...], "history": [...]}`, where
+`history` holds earlier raw IEEE-CIS rows used as graph context (not scored), like `--history` in
+`scripts/load_model.py`. Model responses carry `"mode": "model"`, `model_version` and the fusion
+weights (`alpha_graph`, `beta_temporal`, `gamma_static`).
+
+```bash
+curl -X POST http://localhost:8000/score -H "Content-Type: application/json" -d '{
+  "transaction_id": "3037000", "user_id": "8088", "amount": 453.75,
+  "timestamp": "2026-11-27T00:00:00Z",
+  "features": {"TransactionDT": 1189349, "card1": 8088, "ProductCD": "W", "card4": "visa"}
+}'
+```
+
+> **Decision thresholds.** `approve` (< 0.30), `review` (< 0.65), `decline` (>= 0.65) are the defaults
+> from `config/config.yaml`. They were checked against the v2 ONNX test predictions; see
+> [Threshold validation](#decision-threshold-validation-v2-test-split).
 
 ### Saving, loading and serving models
 
@@ -348,29 +380,86 @@ ruff check . && ruff format --check .
 
 CI runs ruff and pytest on Python 3.10 and 3.11 with CPU-only PyTorch.
 
-## Expected performance (hypothetical targets – not measured)
+## Results (measured on IEEE-CIS)
 
-> ⚠️ **These numbers are design targets / hypotheses, not results.** No benchmark has been run in this
-> repository yet: there is no trained model, dataset loader or evaluation script. Do not cite them as
-> measured performance. They will be replaced by reproducible results (with dataset, split and seeds)
-> once the evaluation pipeline exists.
+All numbers below are measured on the Kaggle IEEE-CIS Fraud Detection training set with the same
+chronological 70 / 15 / 15 split by `TransactionDT` (no shuffling) and the `card1_addr1_d1`
+pseudo-user key. PR-AUC is average precision.
 
-| Model                    | Target AUC (hypothetical) |
-|--------------------------|---------------------------|
-| Logistic Regression      | 0.81                      |
-| XGBoost                  | 0.89                      |
-| Pure GNN                 | 0.93                      |
-| **Hybrid RB-GNN + TGNN** | **0.97+**                 |
+### v2 artifact: `RelationalTemporalFusionModel` (RB-GNN + RBGNN+ + static, attention fusion)
+
+Source: the `manifest.json` of the v2 artifact (full 590,540 rows; train / val / test =
+413,378 / 88,581 / 88,581; seed 42; up to 40 epochs, early-stopping patience 8 on validation PR-AUC;
+best epoch 34; CPU). Re-scoring the 88,581 test rows with `serving/model.onnx` through the saved
+preprocessing reproduces it (ONNX: test ROC-AUC 0.85748473, PR-AUC 0.36444770; eager PyTorch:
+0.85748473 / 0.36444668).
+
+| Split | Rows | ROC-AUC | PR-AUC |
+|---|---|---|---|
+| Validation | 88,581 | 0.8622 | 0.4056 |
+| Test | 88,581 | 0.8575 | 0.3644 |
+
+(Exact values: validation 0.8621613162537815 / 0.4056069038922362, test 0.8574847266592105 /
+0.3644466752735325.)
+
+### Baseline comparison (full data, same split)
+
+Sources: the baseline result files `ieee_full.json` (logistic regression),
+`ms/graph_full_s0.json` (standalone RBGNN+, heterogeneous RB-GNN),
+`ms/lgbm_noV_full.json` and `ms/lgbm_rawV_full.json` (plain LightGBM),
+`gf/gf_noV_full_s0.json`, `gf/gf_rawV_full_s0.json` and
+`gf/abl_noTE_noV_full_s0.json` (LightGBM with graph features). Baselines are seed 0, single runs.
+Graph baselines: max 200 epochs, early-stopping patience 25 on validation PR-AUC.
+
+| Model | Seed / training | Val ROC-AUC | Val PR-AUC | Test ROC-AUC | Test PR-AUC |
+|---|---|---|---|---|---|
+| Logistic regression | deterministic | 0.8621 | 0.4293 | 0.8623 | 0.4308 |
+| Standalone RBGNN+ | seed 0, best epoch 114 / 140 run | 0.8777 | 0.4631 | 0.8795 | 0.4472 |
+| Heterogeneous RB-GNN | seed 0, best epoch 98 / 124 run | 0.8730 | 0.4643 | 0.8734 | 0.4577 |
+| LightGBM (no V columns) | seed 0, best iteration 514 | 0.9162 | 0.5763 | 0.8947 | 0.5107 |
+| LightGBM (+ raw V1–V339) | seed 0, best iteration 596 | 0.9195 | 0.5929 | 0.8932 | 0.5328 |
+| LightGBM + graph features (no V) | seed 0, best iteration 345 | 0.9595 | 0.7221 | 0.9203 | 0.5843 |
+| LightGBM + graph features (+ raw V1–V339) | seed 0, best iteration 337 | 0.9556 | 0.7186 | 0.9169 | 0.5941 |
+| LightGBM + graph features without target encoding (no V) | seed 0, best iteration 728 | 0.9182 | 0.5830 | 0.8941 | 0.5143 |
+| **v2 `RelationalTemporalFusionModel`** | seed 42, best epoch 34 / 40 run | **0.8622** | **0.4056** | **0.8575** | **0.3644** |
+
+On this split the v2 hybrid model does not beat the baselines: its test ROC-AUC (0.8575) is close to
+logistic regression (0.8623) and below the graph baselines and LightGBM, and its test PR-AUC (0.3644)
+is the lowest in the table. v2 was trained for at most 40 epochs, while the standalone RBGNN+ and
+heterogeneous RB-GNN baselines used early stopping with up to 200 epochs. An earlier 50-epoch run of
+those two models on the full data (`ieee_full.json`, best epoch 49 / 44) scored test ROC-AUC 0.8589 /
+PR-AUC 0.3266 (RBGNN+) and 0.8569 / 0.3972 (heterogeneous RB-GNN).
+
+### Decision-threshold validation (v2 test split)
+
+The 88,581 test-split predictions of v2 (`serving/model.onnx` + saved preprocessing, test rows scored
+with all earlier rows as graph context) were used to measure the default thresholds. A transaction
+is flagged when its fraud probability is >= the threshold. The test split has 3,083 frauds (3.48%).
+
+| Threshold | Flagged | Flag rate | Precision | Recall | F1 | FPR |
+|---|---|---|---|---|---|---|
+| 0.30 | 27,031 | 30.52% | 0.0938 | 0.8223 | 0.1684 | 28.65% |
+| 0.65 | 9,139 | 10.32% | 0.2020 | 0.5988 | 0.3021 | 8.53% |
+
+| Decision | Score range | Transactions | Share | Frauds | Fraud rate in band |
+|---|---|---|---|---|---|
+| approve | < 0.30 | 61,550 | 69.48% | 548 | 0.89% |
+| review | 0.30 – 0.65 | 17,892 | 20.20% | 689 | 3.85% |
+| decline | >= 0.65 | 9,139 | 10.32% | 1,846 | 20.20% |
+
+Score distribution on the test split: min 0.0002, median 0.2042, 75th percentile 0.3471, 90th 0.6591,
+95th 0.8116, 99th 0.9654, max 0.9910. The scores are not calibrated probabilities, and 0.30 flags
+about 30% of transactions, so treat both thresholds as measured but not tuned operating points.
 
 ## Roadmap
 
 - [x] IEEE-CIS loader + `HeteroData` / event-graph builder with a time-based split, and a training script
-- [ ] Run and publish IEEE-CIS results (dataset, split, seeds, mean ± std)
+- [x] Run and publish IEEE-CIS results (v2 artifact and baselines; single seeds, see Results)
 - [ ] More dataset loaders (PaySim, Elliptic, Amazon review fraud)
 - [ ] Mini-batch training with time-respecting neighbour sampling, for the full 590k-transaction graph
 - [ ] Training / evaluation scripts (focal loss, class-imbalance handling) and measured benchmarks
 - [ ] Neo4j client: k-hop subgraph extraction within the latency budget (`neo4j.subgraph_timeout_ms`)
-- [ ] Wire trained weights into the API (replace the placeholder heuristic)
+- [x] Wire trained weights into the API (v2 ONNX via `HYBRID_FRAUD_ARTIFACT_DIR`; placeholder kept as fallback)
 - [x] RBGNN+ temporal relational GNN (decay, time encoding, per-destination attention, memory) — standalone, synthetic-data demo only
 - [ ] Wire `RBGNNPlus` into `HybridFraudModel` as a selectable temporal encoder (needs a timestamped event graph per batch)
 - [ ] Full temporal GNN variants: chronological batching with time-respecting neighbour sampling (TGAT), TGN message store

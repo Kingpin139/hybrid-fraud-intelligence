@@ -231,14 +231,31 @@ def read_manifest(directory: Union[str, Path]) -> Dict[str, Any]:
     return manifest
 
 
+#: Files / folders a model hub adds next to the artifact; ignored when looking for unlisted files.
+HUB_METADATA_FILES = ("README.md", ".gitattributes")
+HUB_METADATA_DIRS = (".cache", ".git")
+
+
+def _is_hub_metadata(rel: str) -> bool:
+    parts = rel.split("/")
+    if parts[0] in HUB_METADATA_DIRS:
+        return True
+    return len(parts) == 1 and parts[0] in HUB_METADATA_FILES
+
+
 def verify_artifact(directory: Union[str, Path]) -> Dict[str, Any]:
     """
     Check every file against the manifest; raise :class:`ArtifactIntegrityError` on a missing,
     modified (sha256 / size) or unlisted file. Returns the manifest.
+
+    Unlisted top-level ``README.md`` / ``.gitattributes`` and files under ``.cache/`` or ``.git/``
+    (added by Hugging Face downloads) are ignored. Every listed file is still hash-checked.
     """
     directory = Path(directory)
     manifest = read_manifest(directory)
-    if manifest.get("version") != directory.name:
+    # Version directories are named vN. A download from a model hub (e.g. a Hugging Face
+    # snapshot) keeps the repository / commit name instead, so only enforce the match for vN names.
+    if manifest.get("version") != directory.name and _VERSION_RE.fullmatch(directory.name):
         raise ArtifactIntegrityError(
             f"Manifest says version {manifest.get('version')!r} but the directory is "
             f"{directory.name}."
@@ -256,6 +273,8 @@ def verify_artifact(directory: Union[str, Path]) -> Dict[str, Any]:
     for p in directory.rglob("*"):
         rel = p.relative_to(directory).as_posix()
         if p.is_file() and p.name != MANIFEST_NAME and rel not in listed:
+            if _is_hub_metadata(rel):
+                continue  # model card / hub metadata added by e.g. Hugging Face, not model files
             problems.append(f"unlisted: {rel}")
     if problems:
         raise ArtifactIntegrityError(f"{directory}: " + "; ".join(problems))
