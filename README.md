@@ -507,11 +507,98 @@ python examples/train_paysim_fusion.py --artifact-dir artifacts/paysim-fusion
 HYBRID_FRAUD_PAYSIM_ARTIFACT_DIR=artifacts/paysim-fusion uvicorn hybrid_fraud.api.main:app --port 8000
 ```
 
+## Bank Account Application Fraud Fusion (Feedzai BAF NeurIPS 2022)
+
+To evaluate bank account opening fraud with real temporal drift and device/session signals, the
+repo includes a leakage-free **Feedzai BAF** loader and **RB-GNN+ + LightGBM fusion pipeline**
+(`src/hybrid_fraud/data/baf.py`, `src/hybrid_fraud/models/baf_fusion.py`) trained on Kaggle
+`sgpjesus/bank-account-fraud-dataset-neurips-2022` (`Base.csv`, 1,000,000 rows, 11,029 frauds = 1.1029%):
+
+- **Official NeurIPS 2022 temporal split:** `train` = months 0–5 (794,989 rows, 8,151 frauds),
+  `val` = month 6 (108,168 rows, 1,450 frauds), `test` = month 7 (96,843 rows, 1,428 frauds).
+- **Leakage prevention:** categorical vocabularies and `-1` sentinel medians are fit strictly on
+  train; causal cohort graph features (device/channel/payment/housing and demographic/risk cohorts)
+  use strictly earlier rows `j < i` and never read `fraud_bool`.
+
+### Measured benchmark on Feedzai BAF (`Base.csv`, held-out test month 7)
+
+| Model | Val ROC-AUC | Val PR-AUC | Test ROC-AUC | Test PR-AUC |
+|---|---:|---:|---:|---:|
+| **Tabular LightGBM only** | **0.8899** | **0.1703** | **0.8877** | **0.1987** |
+| RB-GNN+ only (temporal cohort graph) | 0.8731 | 0.1330 | 0.8767 | 0.1483 |
+| RB-GNN+ + LightGBM Fusion (calibrated) | 0.8886 | 0.1675 | 0.8857 | 0.1929 |
+
+### Operating threshold bands on the BAF test split (96,843 rows; 1,428 frauds)
+
+Thresholds tuned strictly on validation (`step_up = 0.0276`, `hold = 0.1150`):
+
+| Action tier | Applications | Volume share | Frauds | Fraud rate in band | Fraud capture |
+|---|---:|---:|---:|---:|---:|
+| `approve` | 87,178 | 90.02% | 484 | 0.56% | 33.89% |
+| `step_up_callback_or_video_kyc` | 7,885 | 8.14% | 507 | 6.43% | 35.50% |
+| `hold_application_and_review` | 1,780 | 1.84% | 437 | 24.55% | 30.60% |
+
+> **Honest takeaway on BAF:** Feedzai anonymized away raw user, device, and IP identifiers for
+> privacy, leaving only coarse attribute cohorts rather than a true entity graph. On pure
+> anonymized tabular applications without entity IDs, tabular LightGBM slightly edges out
+> cohort-graph fusion (0.1987 vs. 0.1929 test PR-AUC).
+
+## Multi-Hop Anti-Money Laundering Fusion (IBM AML: RB-GNN+ + LightGBM)
+
+To evaluate multi-hop laundering networks (fan-in mule aggregation, smurfing fan-out, pass-through
+relays, 2-hop cycles, and cross-currency layering), the repo includes a strictly causal **IBM AML**
+loader and **RB-GNN+ + LightGBM fusion pipeline** (`src/hybrid_fraud/data/ibm_aml.py`,
+`src/hybrid_fraud/models/ibm_aml_fusion.py`) trained on Kaggle
+`ealtman2019/ibm-transactions-for-anti-money-laundering-aml` (`HI-Small_Trans.csv`, 5,078,345 rows,
+5,177 laundering events = 0.1019%):
+
+- **Strict chronological 70/15/15 split (zero timestamp overlap):**
+  - `train`: 3,554,957 rows (2,856 laundering; `2022/09/01 00:00` – `2022/09/07 14:55`)
+  - `val`: 761,749 rows (760 laundering; `2022/09/07 14:56` – `2022/09/09 03:16`)
+  - `test`: 761,639 rows (1,561 laundering; `2022/09/09 03:17` – `2022/09/18 16:18`)
+- **Stage 1 (RB-GNN+):** directed temporal `From Account -> To Account` event graph across
+  chronological windows.
+- **Stage 2 (LightGBM Fusion + Platt Calibration + TreeSHAP):** fuses pre-transaction tabular
+  features, 18 strictly causal past-only multi-hop graph features, and Stage 1 RB-GNN+ risk score
+  and 16-dim embeddings.
+
+### Measured benchmark on IBM AML (`HI-Small_Trans.csv`, held-out chronological test split)
+
+| Model | Val ROC-AUC | Val PR-AUC | Test ROC-AUC | Test PR-AUC |
+|---|---:|---:|---:|---:|
+| Tabular LightGBM only | 0.9192 | 0.0505 | 0.9523 | 0.2021 |
+| RB-GNN+ only (directed account graph) | 0.9839 | 0.3660 | 0.9865 | 0.3287 |
+| **RB-GNN+ + LightGBM Fusion (calibrated)** | **0.9846** | **0.5528** | **0.9912** | **0.7526** |
+
+### Operating threshold bands on the IBM AML test split (761,639 rows; 1,561 laundering events)
+
+Thresholds tuned strictly on validation (`step_up = 0.0200`, `hold = 0.3000`):
+
+| Action tier | Transactions | Volume share | Laundering | Laundering rate | Capture |
+|---|---:|---:|---:|---:|---:|
+| `approve` | 755,031 | 99.13% | 223 | 0.03% | 14.29% |
+| `step_up_callback_or_video_kyc` | 5,334 | 0.70% | 300 | 5.62% | 19.22% |
+| `hold_transfer_and_review` | 1,274 | 0.17% | 1,038 | 81.48% | 66.50% |
+
+At the `hold` tier alone (`>= 0.30`), fusion captures **66.50%** of all laundering at **81.48%
+precision** and **0.031% FPR**; combined with `step_up` (`>= 0.02`), it captures **85.71%** while
+flagging only **0.87%** of traffic.
+
+## Multi-Dataset Benchmark Summary
+
+| Dataset | Rows (Positives) | Graph Structure | Tabular LightGBM Test PR-AUC | RB-GNN+ Only Test PR-AUC | Graph + LightGBM Fusion Test PR-AUC |
+|---|---:|---|---:|---:|---:|
+| **IEEE-CIS** (card payments) | 590,540 (3.50%) | Card / device / email entity graph | 0.5328 | 0.4472 | **0.5941** |
+| **Kaggle PaySim** (mobile money) | 2,770,409 (0.30%) | Directed `Orig -> Dest` transfer graph | 0.9319 | 0.9971 | **0.9988** |
+| **Feedzai BAF** (bank applications) | 1,000,000 (1.10%) | Anonymized attribute cohorts (no entity IDs) | **0.1987** | 0.1483 | 0.1929 |
+| **IBM AML** (`HI-Small_Trans.csv`) | 5,078,345 (0.10%) | Directed multi-hop `Bank:Acct -> Bank:Acct` graph | 0.2021 | 0.3287 | **0.7526** |
+
 ## Roadmap
 
 - [x] IEEE-CIS loader + `HeteroData` / event-graph builder with a time-based split, and a training script
 - [x] Run and publish IEEE-CIS results (v2 artifact and baselines; single seeds, see Results)
 - [x] PaySim loader + RB-GNN+ + LightGBM fusion pipeline (`src/hybrid_fraud/data/paysim.py`, `src/hybrid_fraud/models/paysim_fusion.py`, `/score/paysim`)
+- [x] Feedzai BAF and IBM AML causal graph loaders + RB-GNN+ + LightGBM fusion pipelines
 - [ ] More dataset loaders (Elliptic, Amazon review fraud)
 - [ ] Mini-batch training with time-respecting neighbour sampling, for the full 590k-transaction graph
 - [ ] Training / evaluation scripts (focal loss, class-imbalance handling) and measured benchmarks

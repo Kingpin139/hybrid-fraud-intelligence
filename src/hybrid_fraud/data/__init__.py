@@ -1,5 +1,27 @@
-"""Data utilities: IEEE-CIS loader / graph builder, PaySim featurizer, and synthetic toy data."""
+"""Data utilities: IEEE-CIS, PaySim, BAF, IBM AML loaders/featurizers, and synthetic data."""
 
+from .baf import (
+    BAF_FEATURE_DESCRIPTIONS,
+    BAF_GRAPH_FEATURES,
+    BAF_RAW_REQUIRED_COLUMNS,
+    BAF_TABULAR_FEATURES,
+    BAFPreprocessor,
+    add_baf_tabular_features,
+    compute_baf_causal_graph_features,
+    load_baf_dataset,
+    temporal_split_baf,
+)
+from .ibm_aml import (
+    IBM_AML_FEATURE_DESCRIPTIONS,
+    IBM_AML_GRAPH_FEATURES,
+    IBM_AML_RAW_REQUIRED_COLUMNS,
+    IBM_AML_TABULAR_FEATURES,
+    IBMAMLPreprocessor,
+    add_ibm_aml_tabular_features,
+    compute_ibm_aml_causal_graph_features,
+    load_ibm_aml_dataset,
+    temporal_split_ibm_aml,
+)
 from .ieee_cis import (
     EventGraph,
     IEEECISGraph,
@@ -24,7 +46,17 @@ from .paysim import (
 from .synthetic import SyntheticFraudGraph, generate_synthetic_fraud_graph, stratified_node_split
 
 __all__ = [
+    "BAF_FEATURE_DESCRIPTIONS",
+    "BAF_GRAPH_FEATURES",
+    "BAF_RAW_REQUIRED_COLUMNS",
+    "BAF_TABULAR_FEATURES",
+    "BAFPreprocessor",
     "EventGraph",
+    "IBM_AML_FEATURE_DESCRIPTIONS",
+    "IBM_AML_GRAPH_FEATURES",
+    "IBM_AML_RAW_REQUIRED_COLUMNS",
+    "IBM_AML_TABULAR_FEATURES",
+    "IBMAMLPreprocessor",
     "IEEECISGraph",
     "PAYSIM_FEATURE_DESCRIPTIONS",
     "PAYSIM_GRAPH_FEATURES",
@@ -33,14 +65,22 @@ __all__ = [
     "SyntheticFraudGraph",
     "TimeSplit",
     "TransactionFeaturizer",
+    "add_baf_tabular_features",
+    "add_ibm_aml_tabular_features",
     "add_paysim_tabular_features",
     "build_ieee_cis_graph",
+    "compute_baf_causal_graph_features",
+    "compute_ibm_aml_causal_graph_features",
     "compute_paysim_causal_graph_features",
     "generate_synthetic_fraud_graph",
+    "load_baf_dataset",
+    "load_ibm_aml_dataset",
     "load_ieee_cis",
     "load_paysim_dataset",
     "snapshot",
     "stratified_node_split",
+    "temporal_split_baf",
+    "temporal_split_ibm_aml",
     "temporal_split_paysim",
     "time_split",
     "to_event_graph",
