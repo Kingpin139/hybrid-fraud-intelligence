@@ -298,6 +298,7 @@ async def health() -> Dict[str, Any]:
         "version": __version__,
         "mode": "model" if pipeline is not None else "placeholder",
         "model_version": str(pipeline.version) if pipeline is not None else None,
+        "paysim_mode": "model" if _configured_paysim_artifact() is not None else "unconfigured",
     }
 
 
@@ -336,3 +337,146 @@ async def batch_score(
         return BatchScoreResponse(results=[], count=0)
     results = _score_many(txs, history)
     return BatchScoreResponse(results=results, count=len(results))
+
+
+# --------------------------------------------------------------------------- PaySim fusion mode
+PAYSIM_ARTIFACT_DIR_ENV = "HYBRID_FRAUD_PAYSIM_ARTIFACT_DIR"
+_PAYSIM_PIPELINE: Any = None
+_PAYSIM_KEY: Optional[str] = None
+
+
+class PaySimHistoryRow(BaseModel):
+    step: int = Field(ge=0, description="Hourly time step.")
+    type: Literal["TRANSFER", "CASH_OUT", "PAYMENT", "CASH_IN", "DEBIT"] = "TRANSFER"
+    amount: float = Field(ge=0)
+    nameOrig: str  # noqa: N815
+    oldbalanceOrg: float = Field(ge=0)  # noqa: N815
+    nameDest: str  # noqa: N815
+    oldbalanceDest: float = Field(ge=0)  # noqa: N815
+
+
+class PaySimScoreRequest(BaseModel):
+    model_config = ConfigDict(
+        json_schema_extra={
+            "example": {
+                "transaction_id": "ps_tx_001",
+                "step": 412,
+                "type": "TRANSFER",
+                "amount": 185000.0,
+                "nameOrig": "C10001234",
+                "oldbalanceOrg": 185000.0,
+                "nameDest": "C99998888",
+                "oldbalanceDest": 0.0,
+                "history": [],
+            }
+        }
+    )
+
+    transaction_id: str
+    step: int = Field(ge=0, description="Hourly time step.")
+    type: Literal["TRANSFER", "CASH_OUT"] = "TRANSFER"
+    amount: float = Field(ge=0, description="Pre-transaction transfer / cash-out amount.")
+    nameOrig: str = Field(description="Origin account ID.")  # noqa: N815
+    oldbalanceOrg: float = Field(ge=0, description="Origin pre-transaction balance.")  # noqa: N815
+    nameDest: str = Field(description="Destination account / wallet ID.")  # noqa: N815
+    oldbalanceDest: float = Field(ge=0, description="Destination pre-transaction balance.")  # noqa: N815
+    history: List[PaySimHistoryRow] = Field(
+        default_factory=list,
+        description="Optional earlier PaySim rows used strictly as causal graph context.",
+    )
+
+
+class ReasonCode(BaseModel):
+    feature: str
+    description: str
+    contribution: float
+    value: float
+
+
+class PaySimScoreResponse(BaseModel):
+    transaction_id: str
+    risk_score: float
+    raw_fusion_score: float
+    graph_risk_score: float
+    decision: Literal[
+        "approve",
+        "step_up_callback_or_video_kyc",
+        "hold_transfer_and_review",
+    ]
+    recommended_action: str
+    reason_codes: List[ReasonCode]
+    model_version: str
+
+
+def _configured_paysim_artifact() -> Optional[str]:
+    path = os.environ.get(PAYSIM_ARTIFACT_DIR_ENV, "").strip()
+    return path or None
+
+
+def get_paysim_pipeline() -> Any:
+    """Load and cache the PaySim RB-GNN+ + LightGBM fusion pipeline if configured."""
+    global _PAYSIM_PIPELINE, _PAYSIM_KEY
+    key = _configured_paysim_artifact()
+    if key is None:
+        return None
+    with _LOCK:
+        if _PAYSIM_PIPELINE is None or _PAYSIM_KEY != key:
+            from hybrid_fraud.models.paysim_fusion import PaySimFusionPipeline
+
+            _PAYSIM_PIPELINE = PaySimFusionPipeline.load(key, verify=True)
+            _PAYSIM_KEY = key
+            logger.info("Loaded PaySim fusion artifact %s from %s", _PAYSIM_PIPELINE.version, key)
+        return _PAYSIM_PIPELINE
+
+
+def reset_paysim_pipeline() -> None:
+    """Drop the cached PaySim fusion pipeline (used by tests)."""
+    global _PAYSIM_PIPELINE, _PAYSIM_KEY
+    with _LOCK:
+        _PAYSIM_PIPELINE, _PAYSIM_KEY = None, None
+
+
+@app.post("/score/paysim", response_model=PaySimScoreResponse)
+async def score_paysim(req: PaySimScoreRequest) -> PaySimScoreResponse:
+    """
+    Score a mobile-money TRANSFER or CASH_OUT transaction using the Kaggle PaySim
+    RB-GNN+ + LightGBM fusion model (requires HYBRID_FRAUD_PAYSIM_ARTIFACT_DIR).
+
+    Returns calibrated fraud probability, Stage 1 RB-GNN+ graph risk score, non-SMS action tier
+    (approve / step_up_callback_or_video_kyc / hold_transfer_and_review), and top-3 exact
+    TreeSHAP reason codes.
+    """
+    pipeline = get_paysim_pipeline()
+    if pipeline is None:
+        raise HTTPException(
+            status_code=503,
+            detail=(
+                "PaySim fusion model is not configured. Set "
+                f"{PAYSIM_ARTIFACT_DIR_ENV} to a saved paysim-fusion artifact directory."
+            ),
+        )
+    query_df = pd.DataFrame(
+        [
+            {
+                "step": req.step,
+                "type": req.type,
+                "amount": req.amount,
+                "nameOrig": req.nameOrig,
+                "oldbalanceOrg": req.oldbalanceOrg,
+                "nameDest": req.nameDest,
+                "oldbalanceDest": req.oldbalanceDest,
+            }
+        ]
+    )
+    hist_df = pd.DataFrame([h.model_dump() for h in req.history]) if req.history else None
+    pred = pipeline.predict_frame(query_df, history=hist_df)[0]
+    return PaySimScoreResponse(
+        transaction_id=req.transaction_id,
+        risk_score=float(pred["risk_score"]),
+        raw_fusion_score=float(pred["raw_fusion_score"]),
+        graph_risk_score=float(pred["graph_risk_score"]),
+        decision=pred["decision"],
+        recommended_action=str(pred["recommended_action"]),
+        reason_codes=[ReasonCode(**r) for r in pred["reason_codes"]],
+        model_version=str(pred["model_version"]),
+    )

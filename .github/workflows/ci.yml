@@ -43,7 +43,7 @@ jobs:
       - name: Install CPU-only PyTorch
         run: pip install "torch>=2.1.0,<2.15" --index-url https://download.pytorch.org/whl/cpu
       - name: Install package, dev and serving (onnx / onnxruntime) dependencies
-        run: pip install -e ".[dev,serving]"
+        run: pip install -e ".[dev,serving,lightgbm]"
       - name: Run tests
         run: pytest
       - name: Run example

@@ -451,11 +451,68 @@ Score distribution on the test split: min 0.0002, median 0.2042, 75th percentile
 95th 0.8116, 99th 0.9654, max 0.9910. The scores are not calibrated probabilities, and 0.30 flags
 about 30% of transactions, so treat both thresholds as measured but not tuned operating points.
 
+## Mobile-Money Transfer & Cash-Out Fusion (Kaggle PaySim: RB-GNN+ + LightGBM)
+
+To evaluate mobile-money transfer and cash-out takeover patterns (such as RAT + SMS-OTP digital-loan
+takeover followed by rapid sweeps into mule wallets), the repo includes a two-stage **RB-GNN+ +
+LightGBM fusion pipeline** trained on the real Kaggle **PaySim** dataset (`ealaxi/paysim1`,
+`PS_20174392719_1491204439457_log.csv`):
+
+- **Data scope & leakage prevention:** Filtered to fraud-bearing `TRANSFER` and `CASH_OUT`
+  transactions (2,770,409 rows; 8,213 fraud = 0.2965%) with a strict chronological split by `step`
+  (`train`: steps 1–323, 1,951,895 rows; `val`: steps 324–377, 410,437 rows; `test`: steps
+  378–743, 408,077 rows). Post-settlement columns (`newbalanceOrig`, `newbalanceDest`,
+  `isFlaggedFraud`) are **excluded**; only pre-transaction columns and strictly causal (past-only)
+  directed `nameOrig -> nameDest` money-flow & 2-hop relay features are used.
+- **Stage 1 (RB-GNN+):** `RBGNNPlus` runs over chronological windows of the directed
+  `nameOrig -> nameDest` event graph (trained on the first 55% of `train`) to output a graph
+  risk probability (`rbgnn_risk_score`) and 16-dim temporal node embeddings.
+- **Stage 2 (LightGBM + Platt Calibration + TreeSHAP):** Trained out-of-time on the remaining 45%
+  of `train` (early-stopped and Platt-calibrated on `val`), returning exact TreeSHAP
+  (`pred_contrib=True`) top-3 reason codes and **non-SMS action tiers** (`approve`,
+  `step_up_callback_or_video_kyc`, `hold_transfer_and_review` — explicitly avoiding SMS OTP when
+  a victim's phone may be compromised by RAT malware).
+
+### Measured benchmark on Kaggle PaySim (`TRANSFER` + `CASH_OUT`, held-out test steps 378–743)
+
+| Model | Val ROC-AUC | Val PR-AUC | Test ROC-AUC | Test PR-AUC |
+|---|---:|---:|---:|---:|
+| Tabular LightGBM only (pre-tx features) | 0.9944 | 0.6928 | 0.9967 | 0.9319 |
+| RB-GNN+ only (Stage 1 graph model) | 1.0000 | 1.0000 | 0.9990 | 0.9971 |
+| **RB-GNN+ + LightGBM Fusion (calibrated)** | **1.0000** | **0.9894** | **0.9992** | **0.9988** |
+
+### Operating threshold bands on the PaySim test split (408,077 rows; 4,010 frauds)
+
+Thresholds tuned strictly on the validation split (`step_up = 0.9239`, `hold = 0.9800`):
+
+| Action tier | Transactions | Volume share | Frauds | Fraud rate in band | Fraud capture |
+|---|---:|---:|---:|---:|---:|
+| `approve` | 404,057 | 99.01% | 4 | 0.00% | 0.10% |
+| `step_up_callback_or_video_kyc` | 13 | 0.00% | 0 | 0.00% | 0.00% |
+| `hold_transfer_and_review` | 4,007 | 0.98% | 4,006 | 99.97% | 99.90% |
+
+> **Important benchmark caveat:** PaySim is a mobile-money simulator where fraudulent takeovers
+> drain the exact origin balance (`amount == oldbalanceOrg` in 8,018 of 8,213 fraud rows, with 0
+> legitimate exact full-balance drains). Even without post-settlement columns, this simulator
+> artifact produces ~0.99+ ROC-AUC / PR-AUC on PaySim. Live bank or MFS production deployments
+> should recalibrate thresholds on real transaction and mobile-app telemetry logs.
+
+### Training & serving the PaySim fusion model
+
+```bash
+# Train and save the SHA-256 verified artifact bundle (downloads ealaxi/paysim1 via kagglehub if --csv-path is omitted)
+python examples/train_paysim_fusion.py --artifact-dir artifacts/paysim-fusion
+
+# Serve via FastAPI on POST /score/paysim
+HYBRID_FRAUD_PAYSIM_ARTIFACT_DIR=artifacts/paysim-fusion uvicorn hybrid_fraud.api.main:app --port 8000
+```
+
 ## Roadmap
 
 - [x] IEEE-CIS loader + `HeteroData` / event-graph builder with a time-based split, and a training script
 - [x] Run and publish IEEE-CIS results (v2 artifact and baselines; single seeds, see Results)
-- [ ] More dataset loaders (PaySim, Elliptic, Amazon review fraud)
+- [x] PaySim loader + RB-GNN+ + LightGBM fusion pipeline (`src/hybrid_fraud/data/paysim.py`, `src/hybrid_fraud/models/paysim_fusion.py`, `/score/paysim`)
+- [ ] More dataset loaders (Elliptic, Amazon review fraud)
 - [ ] Mini-batch training with time-respecting neighbour sampling, for the full 590k-transaction graph
 - [ ] Training / evaluation scripts (focal loss, class-imbalance handling) and measured benchmarks
 - [ ] Neo4j client: k-hop subgraph extraction within the latency budget (`neo4j.subgraph_timeout_ms`)
