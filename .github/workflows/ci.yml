@@ -41,7 +41,7 @@ jobs:
           cache: pip
           cache-dependency-path: pyproject.toml
       - name: Install CPU-only PyTorch
-        run: pip install torch --index-url https://download.pytorch.org/whl/cpu
+        run: pip install "torch>=2.1.0,<2.15" --index-url https://download.pytorch.org/whl/cpu
       - name: Install package, dev and serving (onnx / onnxruntime) dependencies
         run: pip install -e ".[dev,serving]"
       - name: Run tests
